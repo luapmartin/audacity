@@ -326,9 +326,10 @@ jobs:
 
   testflow:
     needs: au4_build_linux
-    permissions:  
-      actions: read  
+    permissions:
+      actions: read
       contents: read
+      packages: read
     # Stable builds have testflow compiled out, so there is nothing to run
     if: >-
       !cancelled()
