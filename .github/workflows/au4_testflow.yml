@@ -87,15 +87,21 @@ jobs:
 
     - name: Configure the audio devices
       if: matrix.status != 'DISABLED'
-      # PulseAudio refuses a home directory it does not own, and the job's home belongs to the runner's
-      # user. It does not start with PULSE_SERVER set. The app runs with a fresh profile, where libpulse
-      # finds neither the default socket nor the cookie, hence the fixed socket without auth.
+      # The daemons' output goes to files: a background process holding the step's output would keep
+      # the step from finishing. The graph runs short cycles: a new stream gets its first data request
+      # at the next cycle only, which has to fit the shortest recordings of the test cases.
       run: |
-        HOME=/root pulseaudio --start -n --exit-idle-time=-1 \
-          -L "module-pipe-sink sink_name=pipe_out file=/tmp/pipe.out use_system_clock_for_timing=yes" \
-          -L "module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse.sock"
-        PULSE_SERVER=unix:/tmp/pulse.sock pactl set-default-sink pipe_out
-        echo "PULSE_SERVER=unix:/tmp/pulse.sock" >> "$GITHUB_ENV"
+        export XDG_RUNTIME_DIR=/tmp/runtime
+        mkdir -m 700 "$XDG_RUNTIME_DIR"
+        echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+        pipewire > /tmp/pipewire.log 2>&1 &
+        for _ in $(seq 1 50); do pw-cli info 0 > /dev/null 2>&1 && break; sleep 0.1; done
+        wireplumber > /tmp/wireplumber.log 2>&1 &
+        pipewire-pulse > /tmp/pipewire-pulse.log 2>&1 &
+        pw-metadata -n settings 0 clock.force-quantum 256
+        pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=pipe_out media.class=Audio/Sink audio.position=[FL FR] object.linger=true }'
+        for _ in $(seq 1 50); do pw-metadata 0 default.audio.sink 2> /dev/null | grep -q pipe_out && break; sleep 0.1; done
+        pw-metadata 0 default.audio.sink | grep pipe_out
         printf '%s\n' 'pcm.test_null { type null }' \
           'pcm.!default { type asym; playback.pcm "pulse"; capture.pcm "test_null" }' \
           'ctl.!default { type pulse }' >> ~/.asoundrc
